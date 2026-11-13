@@ -422,7 +422,10 @@ core_bridge_cmd icb (
     .datatable_addr         ( datatable_addr ),
     .datatable_wren         ( datatable_wren ),
     .datatable_data         ( datatable_data ),
-    .datatable_q            ( datatable_q )
+    .datatable_q            ( datatable_q ),
+
+    .dataslot_save_req      ( save_write_req ),
+    .dataslot_save_ack      ( save_write_ack )
 
 );
 
@@ -574,6 +577,36 @@ data_loader #(
       .write_addr(sd_buff_addr_in),
       .write_data(sd_buff_dout)
 );
+
+///////////////////////////////////////////////
+// Save dirty-flag: request APF to persist slot 10 when game writes SRAM
+///////////////////////////////////////////////
+
+wire bram_change_sys; // clk_sys domain: pulses when game writes save RAM
+
+wire bram_change_74a;
+synch_3 bram_change_sync (bram_change_sys, bram_change_74a, clk_74a);
+
+wire save_write_ack;
+reg  save_write_req = 0;
+reg  save_dirty     = 0;
+
+// Minimum frames between successive save-write requests (~120 frames at 60 Hz)
+reg [6:0] save_throttle = 0;
+
+always @(posedge clk_74a) begin
+    if (bram_change_74a) save_dirty <= 1;
+
+    if (save_write_ack) begin
+        save_write_req <= 0;
+        save_throttle  <= 7'd120;
+    end else if (save_dirty && !save_write_req && save_throttle == 0) begin
+        save_dirty     <= 0;
+        save_write_req <= 1;
+    end
+
+    if (save_throttle > 0) save_throttle <= save_throttle - 1;
+end
 
 ///////////////////////////////////////////////
 // ROM
@@ -1206,7 +1239,7 @@ system system
 	.BRAM_DI(sd_buff_dout),
 	.BRAM_DO(sd_buff_din),
 	.BRAM_WE(sd_wr),
-	.BRAM_CHANGE(),
+	.BRAM_CHANGE(bram_change_sys),
 
 	.ROMSZ(rom_file_size[24:1]),
 	.ROM_ADDR(rom_addr),

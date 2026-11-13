@@ -67,7 +67,11 @@ input   wire            savestate_load_err,
 input   wire    [9:0]   datatable_addr,
 input   wire            datatable_wren,
 input   wire    [31:0]  datatable_data,
-output  wire    [31:0]  datatable_q
+output  wire    [31:0]  datatable_q,
+
+// request the Pocket OS to persist a data slot to SD card
+input   wire            dataslot_save_req,
+output  reg             dataslot_save_ack
 
 );
 
@@ -158,6 +162,9 @@ localparam  [3:0]   TARG_ST_WAITRESULT  = 'd15;
     reg             status_setup_done_queue;
     
     
+    reg             dataslot_save_req_1;
+    reg             dataslot_save_queue;
+
 initial begin
     reset_n <= 0;
     dataslot_requestread <= 0;
@@ -167,6 +174,8 @@ initial begin
     savestate_load <= 0;
     osnotify_inmenu <= 0;
     status_setup_done_queue <= 0;
+    dataslot_save_ack <= 0;
+    dataslot_save_queue <= 0;
 end
     
 always @(posedge clk) begin
@@ -176,6 +185,11 @@ always @(posedge clk) begin
     status_setup_done_1 <= status_setup_done;
     if(status_setup_done & ~status_setup_done_1) begin
         status_setup_done_queue <= 1;
+    end
+
+    dataslot_save_req_1 <= dataslot_save_req;
+    if(dataslot_save_req & ~dataslot_save_req_1) begin
+        dataslot_save_queue <= 1;
     end
     
     b_datatable_wren <= 0;
@@ -402,22 +416,32 @@ always @(posedge clk) begin
     // target > host command executer
     case(tstate)
     TARG_ST_IDLE: begin
+        dataslot_save_ack <= 0;
         if(status_setup_done_queue) begin
             status_setup_done_queue <= 0;
             tstate <= TARG_ST_READYTORUN;
+        end else if(dataslot_save_queue) begin
+            dataslot_save_queue <= 0;
+            tstate <= TARG_ST_SLOTWRITE;
         end
-    
+
     end
     TARG_ST_READYTORUN: begin
         target_0 <= 32'h636D_0140;
         tstate <= TARG_ST_WAITRESULT;
     end
+    TARG_ST_SLOTWRITE: begin
+        target_20 <= 32'd10; // data slot ID 10 (save file)
+        target_0  <= 32'h636D_0180;
+        tstate <= TARG_ST_WAITRESULT;
+    end
     TARG_ST_WAITRESULT: begin
         if(target_0[31:16] == 16'h6F6B) begin
             // done
+            dataslot_save_ack <= 1;
             tstate <= TARG_ST_IDLE;
         end
-    
+
     end
     endcase
     
